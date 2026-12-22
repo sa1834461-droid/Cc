@@ -1,16 +1,9 @@
 [package]
-name = "ghost-lens"
-version = "1.0.0"
+name = "hosted_kit"
+version = "0.1.0"
 edition = "2021"
 
-[[bin]]
-name = "ghost-lens"
-path = "main.rs"
-
 [dependencies]
-hosted_kit = { path = "shim" }
-
-[profile.release]
-opt-level = "z"
-lto = true
-strip = true
+tiny_http = "0.12"
+serde_json = "1"
+sha2 = "0.10"
