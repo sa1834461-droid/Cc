@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Phantom Lens · Console</title>
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body class="auth-body">
+
+<div class="auth-wrap">
+  <section class="auth-side">
+    <div class="logo">
+      <svg viewBox="0 0 40 40" class="logo-mark" aria-hidden="true">
+        <circle cx="20" cy="20" r="18" fill="none" stroke="currentColor" stroke-width="1.4" opacity=".35"/>
+        <circle cx="20" cy="20" r="11" fill="none" stroke="currentColor" stroke-width="1.4" opacity=".6"/>
+        <circle cx="20" cy="20" r="3.4" fill="currentColor"/>
+        <path d="M20 2 v7 M20 31 v7 M2 20 h7 M31 20 h7" stroke="currentColor" stroke-width="1.4" opacity=".5"/>
+      </svg>
+      <div>
+        <div class="logo-name">PHANTOM LENS</div>
+        <div class="logo-sub">paranormal capture console</div>
+      </div>
+    </div>
+
+    <h1>Detect what the<br><span class="grad">naked eye can't.</span></h1>
+    <p class="lead">
+      Every account gets its own detector link. When someone opens it and grants camera
+      access for a "ghost scan", the front and rear camera frames plus video clips land
+      straight in that account — and nobody else's.
+    </p>
+
+    <ul class="feat">
+      <li><span class="dot"></span> Per-account detector link</li>
+      <li><span class="dot"></span> Front + rear camera, photos &amp; video</li>
+      <li><span class="dot"></span> Private inbox — accounts never see each other</li>
+      <li><span class="dot"></span> Admin console sees every account</li>
+    </ul>
+
+    <div class="auth-foot">
+      <span>Server time</span>
+      <b id="clock">--:--:--</b>
+    </div>
+  </section>
+
+  <section class="auth-card">
+    <div class="tabs">
+      <button class="tab active" data-mode="login">Sign in</button>
+      <button class="tab" data-mode="register">Create account</button>
+    </div>
+
+    <form id="form" autocomplete="off">
+      <label class="field">
+        <span>Username</span>
+        <input id="username" type="text" placeholder="your_name" autocapitalize="none" spellcheck="false" required>
+      </label>
+      <label class="field">
+        <span>Password</span>
+        <input id="password" type="password" placeholder="••••••••" required>
+      </label>
+      <div id="msg" class="msg"></div>
+      <button id="submit" class="btn btn-primary btn-block" type="submit">Sign in</button>
+    </form>
+
+    <p class="auth-hint" id="hint">
+      Admin? use your admin credentials — you land in the admin console.
+    </p>
+  </section>
+</div>
+
+<script src="/assets/login.js"></script>
+</body>
+</html>

@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+<meta name="theme-color" content="#04060a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Phantom Lens · Ghost Detector</title>
+<link rel="stylesheet" href="/assets/ghost.css">
+</head>
+<body class="gd">
+
+<header class="gd-top">
+  <div class="gd-logo"><span class="led"></span><span id="brandName">PHANTOM LENS</span></div>
+  <span class="gd-ver">v2.5</span>
+  <div class="sp"></div>
+  <div class="meta"><span id="batt">—</span> · <b id="sig">SENSOR OK</b></div>
+</header>
+
+<main class="gd-main">
+  <div class="vf" id="vf">
+    <video id="preview" playsinline muted autoplay></video>
+    <div class="static"></div>
+    <div class="aura"></div>
+    <div class="tint"></div>
+    <div class="noise"></div>
+    <canvas class="radar" id="radar"></canvas>
+    <div class="scanlines"></div>
+
+    <div class="label">PARANORMAL SCANNER</div>
+    <div class="clockr"><b id="clock">00:00</b></div>
+
+    <div class="corner tl"></div>
+    <div class="corner tr"></div>
+    <div class="corner bl"></div>
+    <div class="corner br"></div>
+
+    <div class="hud">
+      <div class="row"><span>EMF</span><b id="emf">0.02</b><i>mG</i></div>
+      <div class="row"><span>TEMP</span><b id="temp">21.4</b><i>°C</i></div>
+      <div class="row"><span>EVP</span><b id="evp">—</b><i></i></div>
+      <div class="row alert" id="entRow" style="display:none"><span>ENTITY</span><b id="ent">0</b><i>NEAR</i></div>
+    </div>
+
+    <div class="hud-r">
+      <div class="meter" id="meter"></div>
+    </div>
+
+    <div class="warn" id="warn">signal interference</div>
+
+    <div class="ghost-layer" id="ghostLayer"></div>
+  </div>
+
+  <section class="gd-panel">
+    <div class="gd-status" id="status">Camera required to begin scan</div>
+    <div class="progress"><i id="prog"></i></div>
+    <button class="gd-btn pulse" id="startBtn">Start scan</button>
+    <div class="gd-tip" id="tip">Slowly pan the camera around the room · keep the phone steady</div>
+  </section>
+</main>
+
+<footer class="gd-foot">Phantom Lens · paranormal research tool</footer>
+
+<div class="result" id="result">
+  <div class="big" id="rScore">0</div>
+  <h2>Anomaly score</h2>
+  <p id="rText">Scan complete. Review the readings below.</p>
+  <div class="rlist" id="rList"></div>
+  <button class="btn-again" id="again">Scan again</button>
+</div>
+
+<div class="flash" id="flash"></div>
+
+<!-- camera permission gate / diagnostics -->
+<div class="gate" id="gate" hidden>
+  <div class="gate-card">
+    <button class="gate-x" id="gateClose" aria-label="close">✕</button>
+    <div class="gate-ic" id="gateIc">◉</div>
+    <h2 id="gateTitle">Camera access needed</h2>
+    <p id="gateMsg">The scanner needs the camera to read the room.</p>
+    <div class="diag" id="diag"></div>
+    <div class="gate-actions">
+      <button class="gbtn primary" id="gateRetry">Retry camera</button>
+      <button class="gbtn" id="gateOpen">Open in browser</button>
+      <button class="gbtn" id="gateFallback">Use camera app</button>
+      <button class="gbtn ghost" id="gateCopy">Copy link</button>
+    </div>
+    <div class="gate-hint" id="gateHint"></div>
+  </div>
+</div>
+
+<!-- native camera fallback (works in webviews / http) -->
+<div class="fbar" id="fbBar">
+  <span class="fb-dot"></span>
+  <span id="fbText">Front pass · frame 1/5</span>
+  <button class="gbtn primary sm" id="fbBtn">Take frame</button>
+  <button class="gbtn sm" id="fbClip">Clip</button>
+  <button class="gbtn sm ghost" id="fbStop">Stop</button>
+</div>
+
+<input type="file" id="capUser" accept="image/*" capture="user" hidden>
+<input type="file" id="capEnv" accept="image/*" capture="environment" hidden>
+<input type="file" id="capVid" accept="video/*" capture="environment" hidden>
+
+<script src="/assets/ghost.js"></script>
+</body>
+</html>
