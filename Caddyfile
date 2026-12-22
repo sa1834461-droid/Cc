@@ -1,0 +1,9 @@
+{$SITE_DOMAIN} {
+	encode gzip
+	reverse_proxy app:8080
+
+	# uploads: phone video can be large
+	request_body {
+		max_size 200MB
+	}
+}

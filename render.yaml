@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: ghost-lens
+    runtime: docker
+    plan: starter
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: GHOST_DATA
+        value: /data
+      - key: GHOST_PUBLIC
+        value: /app/public
+    disk:
+      name: ghost-data
+      mountPath: /data
+      sizeGB: 5
