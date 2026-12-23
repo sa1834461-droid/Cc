@@ -81,17 +81,18 @@ struct User {
     created: i64,
     token: String,
     brand: String,
+    last_login: i64,
 }
 
 impl User {
     fn admin(&self) -> bool {
-        self.role == "admin"
+        self.role.eq_ignore_ascii_case("admin")
     }
     fn to_value(&self) -> Value {
         json!({
             "id": self.id, "username": self.username, "salt": self.salt, "pass": self.pass,
             "role": self.role, "active": self.active, "created": self.created,
-            "token": self.token, "brand": self.brand
+            "token": self.token, "brand": self.brand, "last_login": self.last_login
         })
     }
     fn from_value(v: &Value) -> User {
@@ -100,11 +101,15 @@ impl User {
             username: sv(v, "username"),
             salt: sv(v, "salt"),
             pass: sv(v, "pass"),
-            role: if sv(v, "role").is_empty() { "user".into() } else { sv(v, "role") },
+            role: {
+                let r = sv(v, "role").trim().to_lowercase();
+                if r.is_empty() { "user".into() } else { r }
+            },
             active: v.get("active").and_then(|x| x.as_bool()).unwrap_or(true),
             created: v.get("created").and_then(|x| x.as_i64()).unwrap_or(0),
             token: sv(v, "token"),
             brand: if sv(v, "brand").is_empty() { "Phantom Lens".into() } else { sv(v, "brand") },
+            last_login: v.get("last_login").and_then(|x| x.as_i64()).unwrap_or(0),
         }
     }
 }
@@ -220,19 +225,47 @@ impl Db {
 }
 
 fn read_arr(p: &Path) -> Vec<Value> {
-    fs::read(p)
-        .ok()
-        .and_then(|d| serde_json::from_slice::<Value>(&d).ok())
-        .and_then(|v| v.as_array().cloned())
-        .unwrap_or_default()
+    let raw = match fs::read(p) {
+        Ok(d) => d,
+        Err(_) => return Vec::new(),
+    };
+    match serde_json::from_slice::<Value>(&raw) {
+        Ok(v) => v.as_array().cloned().unwrap_or_default(),
+        Err(e) => {
+            // Never let a damaged file be silently replaced by a fresh default set:
+            // keep a copy next to it so accounts can be recovered.
+            let name = p
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| "state.json".to_string());
+            let bak = p.with_file_name(format!("{}.broken-{}", name, now()));
+            let _ = fs::rename(p, &bak);
+            eprintln!(
+                "[warn] {} is not valid JSON ({}), kept a copy at {}",
+                p.display(),
+                e,
+                bak.display()
+            );
+            Vec::new()
+        }
+    }
 }
 
 fn write_json(p: &Path, v: &Value) {
     if let Some(parent) = p.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    if let Ok(mut f) = fs::File::create(p) {
-        let _ = f.write_all(serde_json::to_string_pretty(v).unwrap_or_default().as_bytes());
+    match fs::File::create(p) {
+        Ok(mut f) => {
+            if let Err(e) = f.write_all(serde_json::to_string_pretty(v).unwrap_or_default().as_bytes()) {
+                eprintln!("[warn] state write failed for {}: {}", p.display(), e);
+            }
+        }
+        Err(e) => eprintln!(
+            "[warn] cannot open {} for writing ({}): role/account changes will NOT survive a restart",
+            p.display(),
+            e
+        ),
     }
 }
 
@@ -483,6 +516,7 @@ fn new_user(name: &str, pw: &str, role: &str, brand: &str) -> User {
         created: now(),
         token: rand_hex(9),
         brand: brand.to_string(),
+        last_login: 0,
     }
 }
 
@@ -490,7 +524,119 @@ fn public_user(u: &User) -> Value {
     json!({
         "id": u.id, "username": u.username, "role": u.role, "active": u.active,
         "created": u.created, "token": u.token, "brand": u.brand,
+        "last_login": u.last_login,
         "link": format!("/g/{}", u.token)
+    })
+}
+
+// ---------- zip (stored, no compression) — used by "download all photos" ----------
+
+static CRC_TABLE: std::sync::LazyLock<[u32; 256]> = std::sync::LazyLock::new(|| {
+    let mut t = [0u32; 256];
+    for i in 0..256u32 {
+        let mut c = i;
+        for _ in 0..8 {
+            c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+        }
+        t[i as usize] = c;
+    }
+    t
+});
+
+fn crc32(data: &[u8]) -> u32 {
+    let t = &*CRC_TABLE;
+    let mut c = 0xFFFF_FFFFu32;
+    for &b in data {
+        c = t[((c ^ b as u32) & 0xff) as usize] ^ (c >> 8);
+    }
+    !c
+}
+
+fn zip_store(entries: &[(String, Vec<u8>)]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut central: Vec<u8> = Vec::new();
+    for (name, data) in entries {
+        let n = name.as_bytes();
+        let crc = crc32(data);
+        let size = data.len() as u32;
+        let offset = out.len() as u32;
+        // local file header
+        out.extend_from_slice(&0x04034b50u32.to_le_bytes());
+        out.extend_from_slice(&20u16.to_le_bytes());   // version needed
+        out.extend_from_slice(&0x0800u16.to_le_bytes()); // UTF-8 names
+        out.extend_from_slice(&0u16.to_le_bytes());    // method: stored
+        out.extend_from_slice(&0u16.to_le_bytes());    // mod time
+        out.extend_from_slice(&0x0021u16.to_le_bytes()); // mod date 1980-01-01
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&(n.len() as u16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());    // extra len
+        out.extend_from_slice(n);
+        out.extend_from_slice(data);
+        // central directory record
+        central.extend_from_slice(&0x02014b50u32.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes()); // made by
+        central.extend_from_slice(&20u16.to_le_bytes()); // version needed
+        central.extend_from_slice(&0x0800u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0x0021u16.to_le_bytes());
+        central.extend_from_slice(&crc.to_le_bytes());
+        central.extend_from_slice(&size.to_le_bytes());
+        central.extend_from_slice(&size.to_le_bytes());
+        central.extend_from_slice(&(n.len() as u16).to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes()); // extra
+        central.extend_from_slice(&0u16.to_le_bytes()); // comment
+        central.extend_from_slice(&0u16.to_le_bytes()); // disk start
+        central.extend_from_slice(&0u16.to_le_bytes()); // internal attrs
+        central.extend_from_slice(&0u32.to_le_bytes()); // external attrs
+        central.extend_from_slice(&offset.to_le_bytes());
+        central.extend_from_slice(n);
+    }
+    let cd_off = out.len() as u32;
+    let cd_size = central.len() as u32;
+    out.extend_from_slice(&central);
+    let count = entries.len() as u16;
+    out.extend_from_slice(&0x06054b50u32.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&cd_size.to_le_bytes());
+    out.extend_from_slice(&cd_off.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out
+}
+
+fn user_media_stats(db: &Db, uid: &str) -> Value {
+    let mut sessions = 0u64;
+    let mut photos = 0u64;
+    let mut videos = 0u64;
+    let mut bytes: u64 = 0;
+    let mut last: i64 = 0;
+    let mut last_ip = String::new();
+    let mut thumb: Option<(i64, String)> = None;
+    for c in db.caps.iter().filter(|c| c.owner == uid) {
+        sessions += 1;
+        for f in &c.files {
+            if f.kind == "video" { videos += 1 } else { photos += 1 }
+            bytes += f.size;
+        }
+        if c.created > last {
+            last = c.created;
+            last_ip = c.ip.clone();
+        }
+        if let Some(f) = c.files.iter().find(|f| f.kind != "video") {
+            if thumb.as_ref().map(|(t, _)| c.created > *t).unwrap_or(true) {
+                thumb = Some((c.created, format!("/media/{}/{}", c.id, f.name)));
+            }
+        }
+    }
+    json!({
+        "sessions": sessions, "photos": photos, "videos": videos, "bytes": bytes,
+        "last": last, "last_ip": last_ip,
+        "thumb": thumb.map(|(_, u)| json!(u)).unwrap_or(Value::Null)
     })
 }
 
@@ -598,7 +744,8 @@ fn handle(req: Request, app: Arc<App>) {
         },
         "admin" => match &me {
             Some(u) if u.admin() => send_file_plain(req, &app.public.join("admin.html")),
-            _ => redirect(req, "/"),
+            Some(_) => redirect(req, "/app"),
+            None => redirect(req, "/"),
         },
         "assets" => {
             let name = segs[1..].join("/").replace("..", "");
@@ -638,11 +785,17 @@ fn handle_api(
             return fail(req, 401, "Wrong username or password");
         }
         let tok = rand_hex(20);
+        let mut signed = user.clone();
         if let Ok(mut db) = app.db.lock() {
             db.sessions.retain(|s| s.exp > now());
             db.sessions.push(Sess { token: tok.clone(), uid: user.id.clone(), exp: now() + SESSION_TTL });
+            if let Some(x) = db.users.iter_mut().find(|x| x.id == user.id) {
+                x.last_login = now();
+                signed = x.clone();
+            }
             db.persist();
         }
+        let user = signed;
         let mut resp = Response::from_string(json!({"ok": true, "user": public_user(&user)}).to_string())
             .with_status_code(StatusCode(200));
         resp.add_header(hdr("Content-Type", "application/json; charset=utf-8"));
@@ -675,9 +828,16 @@ fn handle_api(
         if app.find_user(&name).is_some() {
             return fail(req, 409, "That username is taken");
         }
-        let u = new_user(&name, &pw, "user", "Phantom Lens");
+        let mut u = new_user(&name, &pw, "user", "Phantom Lens");
         let tok = rand_hex(20);
         if let Ok(mut db) = app.db.lock() {
+            // Nobody can reach /admin if no admin exists at all: the very first
+            // account on a fresh instance takes the role automatically.
+            if !db.users.iter().any(|x| x.admin() && x.active) {
+                u.role = "admin".into();
+                println!("[init] first account '{}' promoted to admin", u.username);
+            }
+            u.last_login = now();
             db.users.push(u.clone());
             db.sessions.push(Sess { token: tok.clone(), uid: u.id.clone(), exp: now() + SESSION_TTL });
             db.persist();
@@ -874,6 +1034,36 @@ fn handle_api(
         );
     }
 
+    // POST /api/captures/<id>/files/<name>/delete — remove one photo / clip
+    if seg.len() == 6 && seg[1] == "captures" && seg[3] == "files" && seg[5] == "delete" && is_post {
+        let cid = seg[2].to_string();
+        let fname = seg[4].replace("..", "").replace('/', "");
+        let mut allowed = false;
+        let mut existed = false;
+        if let Ok(mut db) = app.db.lock() {
+            if let Some(c) = db.caps.iter_mut().find(|c| c.id == cid) {
+                allowed = me.admin() || c.owner == me.id;
+                if allowed {
+                    if let Some(pos) = c.files.iter().position(|f| f.name == fname) {
+                        c.files.remove(pos);
+                        existed = true;
+                    }
+                }
+            }
+            if existed {
+                db.persist();
+            }
+        }
+        if !allowed {
+            return fail(req, 403, "Not allowed");
+        }
+        if !existed {
+            return fail(req, 404, "File not found");
+        }
+        let _ = fs::remove_file(app.media_dir(&cid).join(&fname));
+        return ok(req, json!({"ok": true}));
+    }
+
     // GET /api/captures/<id> | POST /api/captures/<id>/delete
     if seg.len() >= 3 && seg[1] == "captures" {
         let cid = seg[2].to_string();
@@ -923,8 +1113,15 @@ fn handle_api(
             .iter()
             .map(|u| {
                 let mut v = public_user(u);
+                let st = user_media_stats(&db, &u.id);
                 v["captures"] = json!(db.caps.iter().filter(|c| c.owner == u.id).count());
                 v["media"] = json!(db.caps.iter().filter(|c| c.owner == u.id).flat_map(|c| c.files.iter()).count());
+                v["photos"] = st["photos"].clone();
+                v["videos"] = st["videos"].clone();
+                v["bytes"] = st["bytes"].clone();
+                v["last"] = st["last"].clone();
+                v["last_ip"] = st["last_ip"].clone();
+                v["thumb"] = st["thumb"].clone();
                 v
             })
             .collect();
@@ -958,6 +1155,192 @@ fn handle_api(
             db.persist();
         }
         return ok(req, json!({"ok": true, "user": public_user(&u)}));
+    }
+
+    // GET /api/admin/users/<id> — full profile: every session, photo and clip
+    if seg.len() == 4 && seg[1] == "admin" && seg[2] == "users" && !is_post {
+        let uid = seg[3].to_string();
+        let db = match app.db.lock() {
+            Ok(d) => d,
+            Err(_) => return fail(req, 500, "state"),
+        };
+        let u = match db.users.iter().find(|u| u.id == uid) {
+            Some(u) => u.clone(),
+            None => return fail(req, 404, "User not found"),
+        };
+        let mut list: Vec<&Cap> = db.caps.iter().filter(|c| c.owner == uid).collect();
+        list.sort_by(|a, b| b.created.cmp(&a.created));
+        let mut photos: Vec<Value> = Vec::new();
+        let mut videos: Vec<Value> = Vec::new();
+        let mut ips: Vec<String> = Vec::new();
+        for c in &list {
+            for f in &c.files {
+                let item = json!({
+                    "name": f.name, "kind": f.kind, "size": f.size,
+                    "url": format!("/media/{}/{}", c.id, f.name),
+                    "session": c.id, "created": c.created, "ip": c.ip
+                });
+                if f.kind == "video" { videos.push(item) } else { photos.push(item) }
+            }
+            if !c.ip.is_empty() && !ips.contains(&c.ip) {
+                ips.push(c.ip.clone());
+            }
+        }
+        let st = user_media_stats(&db, &uid);
+        let mut uj = public_user(&u);
+        uj["captures"] = json!(list.len());
+        uj["photos"] = st["photos"].clone();
+        uj["videos"] = st["videos"].clone();
+        uj["bytes"] = st["bytes"].clone();
+        uj["last"] = st["last"].clone();
+        uj["thumb"] = st["thumb"].clone();
+        uj["ips"] = json!(ips);
+        let sv: Vec<Value> = list.iter().map(|c| cap_json(c, true)).collect();
+        drop(list);
+        drop(db);
+        return ok(req, json!({"ok": true, "user": uj, "sessions": sv, "photos": photos, "videos": videos}));
+    }
+
+    // GET /api/admin/users/<id>/zip — download every photo / clip of one account
+    if seg.len() == 5 && seg[1] == "admin" && seg[2] == "users" && seg[4] == "zip" && !is_post {
+        let uid = seg[3].to_string();
+        let (uname, files, total) = {
+            let db = match app.db.lock() {
+                Ok(d) => d,
+                Err(_) => return fail(req, 500, "state"),
+            };
+            let u = match db.users.iter().find(|u| u.id == uid) {
+                Some(u) => u.clone(),
+                None => return fail(req, 404, "User not found"),
+            };
+            let mut caps: Vec<&Cap> = db.caps.iter().filter(|c| c.owner == uid).collect();
+            caps.sort_by(|a, b| a.created.cmp(&b.created));
+            let mut out: Vec<(String, std::path::PathBuf)> = Vec::new();
+            let mut total: u64 = 0;
+            for c in caps {
+                for f in &c.files {
+                    total += f.size;
+                    out.push((format!("{}/{}", c.id, f.name), app.media_dir(&c.id).join(&f.name)));
+                }
+            }
+            (u.username, out, total)
+        };
+        if files.is_empty() {
+            return fail(req, 404, "This account has no photos yet");
+        }
+        if total > 400 * 1024 * 1024 {
+            return fail(req, 413, "Too much media to zip in one file — download per session instead");
+        }
+        let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
+        for (name, path) in files {
+            if let Ok(data) = fs::read(&path) {
+                entries.push((name, data));
+            }
+        }
+        if entries.is_empty() {
+            return fail(req, 404, "No readable files");
+        }
+        let data = zip_store(&entries);
+        let safe: String = uname
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+            .collect();
+        let mut resp = Response::from_data(data).with_status_code(StatusCode(200));
+        resp.add_header(hdr("Content-Type", "application/zip"));
+        resp.add_header(hdr(
+            "Content-Disposition",
+            &format!("attachment; filename=\"ghostlens-{}-{}.zip\"", safe, now()),
+        ));
+        resp.add_header(hdr("Cache-Control", "no-store"));
+        let _ = req.respond(resp);
+        return;
+    }
+
+    // POST /api/admin/users/bulk — enable / disable / delete several accounts at once
+    if seg.len() == 4 && seg[1] == "admin" && seg[2] == "users" && seg[3] == "bulk" && is_post {
+        let body = body_json(&read_body(&mut req).unwrap_or_default());
+        let action = sv(&body, "action");
+        let ids: Vec<String> = body
+            .get("ids")
+            .and_then(|x| x.as_array())
+            .map(|a| a.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+            .unwrap_or_default();
+        if ids.is_empty() {
+            return fail(req, 400, "No accounts selected");
+        }
+        if action != "enable" && action != "disable" && action != "delete" {
+            return fail(req, 400, "Unknown action");
+        }
+        let mut done = 0usize;
+        let mut skipped = 0usize;
+        let mut gone: Vec<String> = Vec::new();
+        if let Ok(mut db) = app.db.lock() {
+            let active_admins = db.users.iter().filter(|u| u.admin() && u.active).count();
+            for id in &ids {
+                if id == &me.id {
+                    skipped += 1;
+                    continue;
+                }
+                let target = match db.users.iter().find(|u| &u.id == id).cloned() {
+                    Some(t) => t,
+                    None => {
+                        skipped += 1;
+                        continue;
+                    }
+                };
+                let last_admin = target.admin() && active_admins <= 1;
+                if action == "delete" {
+                    if last_admin {
+                        skipped += 1;
+                        continue;
+                    }
+                    db.users.retain(|u| &u.id != id);
+                    db.sessions.retain(|s| &s.uid != id);
+                    let mut ids_caps: Vec<String> =
+                        db.caps.iter().filter(|c| &c.owner == id).map(|c| c.id.clone()).collect();
+                    gone.append(&mut ids_caps);
+                    db.caps.retain(|c| &c.owner != id);
+                    done += 1;
+                } else {
+                    let want = action == "enable";
+                    if !want && last_admin {
+                        skipped += 1;
+                        continue;
+                    }
+                    if let Some(u) = db.users.iter_mut().find(|u| &u.id == id) {
+                        u.active = want;
+                        done += 1;
+                    }
+                }
+            }
+            db.persist();
+        }
+        for c in &gone {
+            let _ = fs::remove_dir_all(app.media_dir(c));
+        }
+        return ok(req, json!({"ok": true, "done": done, "skipped": skipped}));
+    }
+
+    // POST /api/admin/users/<id>/clear — wipe every capture of an account, keep the account
+    if seg.len() == 5 && seg[1] == "admin" && seg[2] == "users" && seg[4] == "clear" && is_post {
+        let uid = seg[3].to_string();
+        let mut gone: Vec<String> = Vec::new();
+        let mut exists = false;
+        if let Ok(mut db) = app.db.lock() {
+            exists = db.users.iter().any(|u| u.id == uid);
+            if exists {
+                gone = db.caps.iter().filter(|c| c.owner == uid).map(|c| c.id.clone()).collect();
+                db.caps.retain(|c| c.owner != uid);
+                db.persist();
+            }
+        }
+        if !exists {
+            return fail(req, 404, "User not found");
+        }
+        for c in &gone {
+            let _ = fs::remove_dir_all(app.media_dir(c));
+        }
+        return ok(req, json!({"ok": true, "removed": gone.len()}));
     }
 
     // POST /api/admin/users/<id>
@@ -1082,12 +1465,16 @@ fn handle_api(
             Err(_) => return fail(req, 500, "state"),
         };
         let media: u64 = db.caps.iter().flat_map(|c| c.files.iter()).map(|f| f.size).sum();
+        let photos = db.caps.iter().flat_map(|c| c.files.iter()).filter(|f| f.kind != "video").count();
+        let videos = db.caps.iter().flat_map(|c| c.files.iter()).filter(|f| f.kind == "video").count();
         let today = now() - 86400;
         let out = json!({
             "ok": true,
             "users": db.users.len(),
             "admins": db.users.iter().filter(|u| u.admin()).count(),
             "captures": db.caps.len(),
+            "photos": photos,
+            "videos": videos,
             "last24": db.caps.iter().filter(|c| c.created > today).count(),
             "media_bytes": media,
             "allow_register": db.allow_register
@@ -1099,6 +1486,97 @@ fn handle_api(
     fail(req, 404, "Unknown endpoint");
 }
 
+fn env_opt(k: &str) -> Option<String> {
+    std::env::var(k)
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
+fn env_flag(k: &str) -> bool {
+    env_opt(k)
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("yes"))
+        .unwrap_or(false)
+}
+
+/// Guarantees the instance always has at least one working admin account.
+///
+/// Order of resolution:
+///   1. no users at all        -> create ADMIN_USER / ADMIN_PASS (default admin / admin123)
+///   2. ADMIN_USER is set      -> promote that account (create it when missing);
+///                                ADMIN_FORCE_PASS=1 also resets its password to ADMIN_PASS
+///   3. an active admin exists -> nothing to do
+///   4. nobody is admin        -> promote the oldest active account and keep its password
+fn bootstrap_admin(db: &mut Db) {
+    let want_user = env_opt("ADMIN_USER").unwrap_or_else(|| "admin".to_string());
+    let want_pass = env_opt("ADMIN_PASS")
+        .filter(|p| p.len() >= 5)
+        .unwrap_or_else(|| "admin123".to_string());
+    let force_pass = env_flag("ADMIN_FORCE_PASS");
+    let explicit = env_opt("ADMIN_USER").is_some();
+
+    if db.users.is_empty() {
+        db.users.push(new_user(&want_user, &want_pass, "admin", "Phantom Lens"));
+        println!(
+            "[init] empty database -> created admin '{}' with password '{}' (change it after first login)",
+            want_user, want_pass
+        );
+        return;
+    }
+
+    let has_admin = db.users.iter().any(|u| u.admin() && u.active);
+
+    if explicit {
+        match db.users.iter().position(|u| u.username.eq_ignore_ascii_case(&want_user)) {
+            Some(i) => {
+                let u = &mut db.users[i];
+                if !u.admin() || !u.active {
+                    u.role = "admin".into();
+                    u.active = true;
+                    println!("[init] '{}' set to active admin (ADMIN_USER)", u.username);
+                }
+                if force_pass {
+                    let salt = rand_hex(8);
+                    u.salt = salt.clone();
+                    u.pass = hash_pw(&salt, &want_pass);
+                    println!("[init] password of '{}' reset from ADMIN_PASS", u.username);
+                }
+            }
+            None => {
+                let u = new_user(&want_user, &want_pass, "admin", "Phantom Lens");
+                println!(
+                    "[init] created admin '{}' from ADMIN_USER (password from ADMIN_PASS)",
+                    want_user
+                );
+                db.users.push(u);
+            }
+        }
+        return;
+    }
+
+    if has_admin {
+        return;
+    }
+
+    if let Some(i) = db
+        .users
+        .iter()
+        .enumerate()
+        .filter(|(_, u)| u.active)
+        .min_by_key(|(_, u)| u.created)
+        .or_else(|| db.users.iter().enumerate().min_by_key(|(_, u)| u.created))
+        .map(|(i, _)| i)
+    {
+        let u = &mut db.users[i];
+        u.role = "admin".into();
+        u.active = true;
+        println!(
+            "[init] no admin found -> promoted '{}' to admin (same password as before)",
+            u.username
+        );
+    }
+}
+
 fn main() {
     let port = std::env::var("PORT").unwrap_or_else(|_| "8080".to_string());
     let data = PathBuf::from(std::env::var("GHOST_DATA").unwrap_or_else(|_| "data".to_string()));
@@ -1108,12 +1586,16 @@ fn main() {
     let _ = fs::create_dir_all(data.join("media"));
 
     let mut db = Db::load(data.clone());
-    if db.users.is_empty() {
-        println!("[init] default admin created -> user: admin   pass: admin123  (change it after first login)");
-        db.users.push(new_user("admin", "admin123", "admin", "Phantom Lens"));
-    }
+    bootstrap_admin(&mut db);
     db.sessions.retain(|s| s.exp > now());
     db.persist();
+    println!(
+        "[init] data dir: {} | users: {} | admins: {} | allow_register: {}",
+        data.display(),
+        db.users.len(),
+        db.users.iter().filter(|u| u.admin() && u.active).count(),
+        db.allow_register
+    );
 
     let app = Arc::new(App { db: Mutex::new(db), public: public.clone(), data: data.clone() });
 
