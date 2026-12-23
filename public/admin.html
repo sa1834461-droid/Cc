@@ -30,83 +30,139 @@
 </header>
 
 <main class="page">
-  <div class="page-head">
-    <div>
-      <h2>Admin console</h2>
-      <p>Every account, every detector link, every capture on this server.</p>
+  <div id="mainView">
+    <div class="page-head">
+      <div>
+        <h2>Admin console</h2>
+        <p>Every account, every detector link, every capture on this server.</p>
+      </div>
+      <div class="spacer"></div>
+      <button class="btn btn-sm" id="refresh">Refresh</button>
     </div>
-    <div class="spacer"></div>
-    <button class="btn btn-sm" id="refresh">Refresh</button>
-  </div>
 
-  <div class="grid-stats">
-    <div class="stat"><div class="k">Accounts</div><div class="v acc" id="stUsers">0</div></div>
-    <div class="stat"><div class="k">Sessions</div><div class="v" id="stCaps">0</div></div>
-    <div class="stat"><div class="k">Last 24h</div><div class="v" id="st24">0</div></div>
-    <div class="stat"><div class="k">Storage</div><div class="v" id="stSize" style="font-size:1.05rem;padding-top:.55rem">0 B</div></div>
-  </div>
+    <div class="grid-stats">
+      <div class="stat"><div class="k">Accounts</div><div class="v acc" id="stUsers">0</div></div>
+      <div class="stat"><div class="k">Sessions</div><div class="v" id="stCaps">0</div></div>
+      <div class="stat"><div class="k">Photos</div><div class="v" id="stPhotos">0</div></div>
+      <div class="stat"><div class="k">Last 24h</div><div class="v" id="st24">0</div></div>
+      <div class="stat"><div class="k">Storage</div><div class="v" id="stSize" style="font-size:1.05rem;padding-top:.55rem">0 B</div></div>
+    </div>
 
-  <div class="tabs" style="max-width:460px">
-    <button class="tab active" data-view="users">Accounts</button>
-    <button class="tab" data-view="caps">All captures</button>
-    <button class="tab" data-view="settings">Settings</button>
-  </div>
+    <div class="tabs" style="max-width:460px">
+      <button class="tab active" data-view="users">Accounts</button>
+      <button class="tab" data-view="caps">All captures</button>
+      <button class="tab" data-view="settings">Settings</button>
+    </div>
 
-  <section id="view-users">
-    <div class="card pad-lg" style="margin-bottom:1rem">
-      <h3 class="card-title">Create account</h3>
-      <form id="createForm" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:.7rem;align-items:end">
-        <label class="field" style="margin:0"><span>Username</span><input id="nu" type="text" placeholder="operator1" autocapitalize="none" spellcheck="false" required></label>
-        <label class="field" style="margin:0"><span>Password</span><input id="np" type="text" placeholder="min 5 chars" required></label>
-        <label class="field" style="margin:0"><span>Role</span>
-          <select id="nr"><option value="user">User (own inbox)</option><option value="admin">Admin</option></select>
+    <section id="view-users">
+      <div class="card pad-lg" style="margin-bottom:1rem">
+        <h3 class="card-title">Create account</h3>
+        <form id="createForm" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:.7rem;align-items:end">
+          <label class="field" style="margin:0"><span>Username</span><input id="nu" type="text" placeholder="operator1" autocapitalize="none" spellcheck="false" required></label>
+          <label class="field" style="margin:0"><span>Password</span><input id="np" type="text" placeholder="min 5 chars" required></label>
+          <label class="field" style="margin:0"><span>Role</span>
+            <select id="nr"><option value="user">User (own inbox)</option><option value="admin">Admin</option></select>
+          </label>
+          <label class="field" style="margin:0"><span>Detector name</span><input id="nb" type="text" placeholder="Phantom Lens"></label>
+          <button class="btn btn-primary" type="submit">Create</button>
+        </form>
+      </div>
+
+      <div class="toolbar">
+        <input id="userSearch" class="tool-input" type="search" placeholder="Search account…" autocapitalize="none" spellcheck="false">
+        <select id="userSort" class="tool-select">
+          <option value="new">Newest first</option>
+          <option value="name">Name A → Z</option>
+          <option value="photos">Most photos</option>
+          <option value="active">Recently active</option>
+        </select>
+        <span class="badge" id="userCount">0 accounts</span>
+      </div>
+
+      <div class="bulkbar" id="bulkbar" style="display:none">
+        <span id="bulkCount">0 selected</span>
+        <button class="btn btn-sm" data-bulk="enable">Enable</button>
+        <button class="btn btn-sm" data-bulk="disable">Disable</button>
+        <button class="btn btn-sm btn-danger" data-bulk="delete">Delete</button>
+        <button class="btn btn-sm btn-ghost" id="bulkClear">Clear selection</button>
+      </div>
+
+      <div class="tablewrap">
+        <table>
+          <thead>
+            <tr>
+              <th style="width:30px"><input type="checkbox" id="selAll" title="Select all"></th>
+              <th>Account</th><th>Role</th><th>Photos</th><th>Storage</th>
+              <th>Last activity</th><th>Status</th><th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="userRows"></tbody>
+        </table>
+      </div>
+      <div class="empty" id="userEmpty" style="display:none">No accounts match that search.</div>
+    </section>
+
+    <section id="view-caps" style="display:none">
+      <div style="display:flex;gap:.6rem;flex-wrap:wrap;margin-bottom:.9rem;align-items:flex-end">
+        <label class="field" style="margin:0;min-width:210px">
+          <span>Filter by account</span>
+          <select id="ownerFilter"><option value="">All accounts</option></select>
         </label>
-        <label class="field" style="margin:0"><span>Detector name</span><input id="nb" type="text" placeholder="Phantom Lens"></label>
-        <button class="btn btn-primary" type="submit">Create</button>
-      </form>
-    </div>
+        <span class="badge" id="capCount">0 sessions</span>
+      </div>
+      <div id="caps" class="caps"></div>
+      <div class="empty" id="empty" style="display:none">No captures yet.</div>
+    </section>
 
+    <section id="view-settings" style="display:none">
+      <div class="card pad-lg" style="max-width:560px">
+        <h3 class="card-title">Registration</h3>
+        <label class="switch">
+          <input type="checkbox" id="allowReg">
+          <span>Allow people to create their own accounts</span>
+        </label>
+        <p class="tiny mut" style="margin:.6rem 0 0">
+          Off = only the accounts you create here can sign in.
+        </p>
+      </div>
+
+      <div class="card pad-lg" style="max-width:620px;margin-top:1rem">
+        <h3 class="card-title">My password</h3>
+        <form id="pwForm" style="display:grid;grid-template-columns:1fr 1fr auto;gap:.6rem;align-items:end">
+          <label class="field" style="margin:0"><span>Current</span><input id="pOld" type="password" required></label>
+          <label class="field" style="margin:0"><span>New</span><input id="pNew" type="password" required></label>
+          <button class="btn btn-primary" type="submit">Save</button>
+        </form>
+      </div>
+    </section>
+  </div>
+
+  <section id="view-user" style="display:none">
+    <button class="btn btn-sm" id="uBack">‹ Back to accounts</button>
+    <div class="uhead" id="uhead" style="margin-top:.9rem"></div>
+
+    <div class="sect-row">
+      <div class="sect-label">Photos</div>
+      <span class="badge" id="uPhotoCount">0</span>
+    </div>
+    <div class="mgrid ugrid" id="uPhotos"></div>
+    <div class="empty" id="uPhotosEmpty" style="display:none">No photos captured for this account yet.</div>
+
+    <div class="sect-row">
+      <div class="sect-label">Video clips</div>
+      <span class="badge" id="uVideoCount">0</span>
+    </div>
+    <div class="vgrid" id="uVideos"></div>
+    <div class="empty" id="uVideosEmpty" style="display:none">No video clips.</div>
+
+    <div class="sect-label">Sessions</div>
     <div class="tablewrap">
       <table>
         <thead>
-          <tr><th>Account</th><th>Role</th><th>Detector link</th><th>Caps</th><th>Status</th><th>Actions</th></tr>
+          <tr><th>Session</th><th>Time</th><th>IP</th><th>Files</th><th>Device</th><th>Actions</th></tr>
         </thead>
-        <tbody id="userRows"></tbody>
+        <tbody id="uSessions"></tbody>
       </table>
-    </div>
-  </section>
-
-  <section id="view-caps" style="display:none">
-    <div style="display:flex;gap:.6rem;flex-wrap:wrap;margin-bottom:.9rem;align-items:flex-end">
-      <label class="field" style="margin:0;min-width:210px">
-        <span>Filter by account</span>
-        <select id="ownerFilter"><option value="">All accounts</option></select>
-      </label>
-      <span class="badge" id="capCount">0 sessions</span>
-    </div>
-    <div id="caps" class="caps"></div>
-    <div class="empty" id="empty" style="display:none">No captures yet.</div>
-  </section>
-
-  <section id="view-settings" style="display:none">
-    <div class="card pad-lg" style="max-width:560px">
-      <h3 class="card-title">Registration</h3>
-      <label class="switch">
-        <input type="checkbox" id="allowReg">
-        <span>Allow people to create their own accounts</span>
-      </label>
-      <p class="tiny mut" style="margin:.6rem 0 0">
-        Off = only the accounts you create here can sign in.
-      </p>
-    </div>
-
-    <div class="card pad-lg" style="max-width:620px;margin-top:1rem">
-      <h3 class="card-title">My password</h3>
-      <form id="pwForm" style="display:grid;grid-template-columns:1fr 1fr auto;gap:.6rem;align-items:end">
-        <label class="field" style="margin:0"><span>Current</span><input id="pOld" type="password" required></label>
-        <label class="field" style="margin:0"><span>New</span><input id="pNew" type="password" required></label>
-        <button class="btn btn-primary" type="submit">Save</button>
-      </form>
     </div>
   </section>
 </main>
@@ -128,6 +184,14 @@
       <button class="btn btn-sm btn-danger" id="mDelete">Delete session</button>
     </div>
   </div>
+</div>
+
+<div class="lightbox" id="lightbox">
+  <button class="lb-btn lb-close" id="lbClose" title="Close">×</button>
+  <button class="lb-btn lb-prev" id="lbPrev" title="Previous">‹</button>
+  <button class="lb-btn lb-next" id="lbNext" title="Next">›</button>
+  <div class="lb-stage"><img id="lbImg" alt=""></div>
+  <div class="lb-cap" id="lbCap"></div>
 </div>
 
 <div class="toast" id="toast"></div>
